@@ -49,3 +49,9 @@ Thumbs.db
 
 # The owner's local working brief, never committed
 REPO-IMPROVEMENT-PROMPT.md
+
+# Test coverage output (python -m pytest --cov) and the recorded demo video (31 MB)
+.coverage
+coverage.xml
+htmlcov/
+demo-video/
