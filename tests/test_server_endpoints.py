@@ -234,9 +234,34 @@ def test_a_second_run_while_one_is_in_progress_is_409_at_once_not_a_wait(http):
 def test_capabilities_report_the_server_gpu_name(http, monkeypatch):
     monkeypatch.setattr(server, "pick", lambda requested: "cuda:0")
     monkeypatch.setattr(server, "describe", lambda device: "cuda:0 (Test NVIDIA GPU)")
+    monkeypatch.setattr(server, "quality_model_available", lambda: True)
     status, body, _ = http("GET", "/api/capabilities")
     assert status == 200
-    assert body == {"cuda_available": True, "gpu_name": "cuda:0 (Test NVIDIA GPU)"}
+    assert body == {"cuda_available": True, "gpu_name": "cuda:0 (Test NVIDIA GPU)", "quality_model_available": True}
+
+
+def test_capabilities_say_when_the_quality_model_packages_are_missing(http, monkeypatch):
+    monkeypatch.setattr(server.importlib.util, "find_spec", lambda name: None if name == "torch" else object())
+    status, body, _ = http("GET", "/api/capabilities")
+    assert status == 200 and body["quality_model_available"] is False
+    monkeypatch.setattr(server.importlib.util, "find_spec", lambda name: object())
+    assert http("GET", "/api/capabilities")[1]["quality_model_available"] is True
+
+
+def test_asking_for_model_labels_without_the_model_is_refused_in_plain_words(http, monkeypatch):
+    monkeypatch.setattr(server, "quality_model_available", lambda: False)
+    monkeypatch.setattr(server, "run_on_upload", lambda *args, **kwargs: pytest.fail("must not run"))
+    status, body, _ = http("POST", "/api/run", {**upload("a.pdf"), "quality_signal": "model"})
+    assert status == 422
+    assert "not installed" in body["error"] and "requirements-ml.txt" in body["error"]
+    assert "ModuleNotFoundError" not in body["error"]
+
+
+def test_a_refresh_with_model_labels_without_the_model_is_refused_and_does_not_start(http, monkeypatch):
+    monkeypatch.setattr(server, "quality_model_available", lambda: False)
+    status, body, _ = http("POST", "/api/refresh", {"quality_signal": "model"})
+    assert status == 422 and "not installed" in body["error"]
+    assert http("GET", "/api/refresh/status")[1]["state"] != "running"
 
 
 def test_upload_passes_selected_device_and_quality_to_pipeline(http, monkeypatch):
@@ -247,6 +272,7 @@ def test_upload_passes_selected_device_and_quality_to_pipeline(http, monkeypatch
         return {"summary": {"final_output_chunks": 1}, "curated_jsonl": "{}\n"}, "ok"
 
     monkeypatch.setattr(server, "run_on_upload", fake)
+    monkeypatch.setattr(server, "quality_model_available", lambda: True)
     status, _, _ = http("POST", "/api/run", {**upload("a.pdf"), "device": "cuda", "quality_signal": "model"})
     assert status == 200
     assert seen == {"device": "cuda", "quality_signal": "model"}
@@ -267,5 +293,6 @@ def test_upload_reports_unavailable_gpu_without_crashing(http, monkeypatch):
         raise RuntimeError("CUDA requested but CUDA-enabled PyTorch is unavailable")
 
     monkeypatch.setattr(server, "run_on_upload", no_cuda)
+    monkeypatch.setattr(server, "quality_model_available", lambda: True)
     status, body, _ = http("POST", "/api/run", {**upload("a.pdf"), "device": "cuda", "quality_signal": "model"})
     assert status == 422 and "CUDA requested" in body["error"]

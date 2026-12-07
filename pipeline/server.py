@@ -24,6 +24,7 @@ authentication: keep the default loopback address unless the network is trusted.
 import argparse
 import base64
 import binascii
+import importlib.util
 import json
 import logging
 import os
@@ -127,6 +128,24 @@ def _run_options(payload) -> dict:
     return options
 
 
+QUALITY_MODEL_PACKAGES = ("torch", "transformers")  # what the optional quality model imports (requirements-ml.txt)
+MODEL_MISSING = (
+    "Quality labels need the optional model, which is not installed on this server. "
+    "Install it with: pip install -r requirements-ml.txt, or keep quality labels off."
+)
+
+
+def quality_model_available() -> bool:
+    """True when the packages the optional quality model needs are installed here."""
+    return all(importlib.util.find_spec(name) is not None for name in QUALITY_MODEL_PACKAGES)
+
+
+def _check_model(options: dict) -> None:
+    """Refuse a request for model labels on a server without the model, in plain words, before any work starts."""
+    if options.get("quality_signal") == "model" and not quality_model_available():
+        raise HttpError(422, MODEL_MISSING)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "bfsi-curate"
     sys_version = ""  # do not announce the Python version
@@ -200,7 +219,11 @@ class Handler(BaseHTTPRequestHandler):
         gpu = pick("cuda")
         self._send(
             200,
-            {"cuda_available": gpu.startswith("cuda"), "gpu_name": describe(gpu) if gpu.startswith("cuda") else None},
+            {
+                "cuda_available": gpu.startswith("cuda"),
+                "gpu_name": describe(gpu) if gpu.startswith("cuda") else None,
+                "quality_model_available": quality_model_available(),
+            },
         )
 
     def _refresh_status(self):
@@ -211,6 +234,7 @@ class Handler(BaseHTTPRequestHandler):
             options = _run_options(self._read_json())
         except BadRequest as exc:
             return self._error(400, str(exc))
+        _check_model(options)
         if REFRESH_JOB.start(options):
             return self._send(202, REFRESH_JOB.status())
         self._error(409, "A refresh is already running.", **REFRESH_JOB.status())
@@ -240,6 +264,7 @@ class Handler(BaseHTTPRequestHandler):
             options = _run_options(payload)
         except BadRequest as exc:
             return self._error(400, str(exc))
+        _check_model(options)
         try:
             result, pipeline_log = run_on_upload(files, **options)
         except PipelineBusy as exc:

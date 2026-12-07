@@ -1,13 +1,21 @@
+import { useEffect } from "react";
+
 export default function RunOptions({ options, onChange, capabilities, disabled = false }) {
-  const modelEnabled = options.quality_signal === "model";
+  // The optional quality model (PyTorch + transformers) may not be installed on the server: then it cannot be chosen.
+  const modelMissing = capabilities?.quality_model_available === false;
+  const modelEnabled = options.quality_signal === "model" && !modelMissing;
   const gpuUnavailable = capabilities?.cuda_available === false;
+
+  useEffect(() => {
+    if (modelMissing && options.quality_signal === "model") onChange({ ...options, quality_signal: "off", device: "auto" });
+  }, [modelMissing, options, onChange]);
 
   return (
     <div className="run-options">
       <label className="run-option">
         <span>Quality labels</span>
         <select
-          value={options.quality_signal}
+          value={modelEnabled ? "model" : "off"}
           disabled={disabled}
           onChange={(event) => onChange({
             ...options,
@@ -16,7 +24,9 @@ export default function RunOptions({ options, onChange, capabilities, disabled =
           })}
         >
           <option value="off">Off — standard run (default)</option>
-          <option value="model">On — add model labels</option>
+          <option value="model" disabled={modelMissing}>
+            {modelMissing ? "On — model not installed on this server" : "On — add model labels"}
+          </option>
         </select>
       </label>
 
@@ -34,7 +44,9 @@ export default function RunOptions({ options, onChange, capabilities, disabled =
       </label>
 
       <p className="cell-sub run-option-help">
-        {!modelEnabled
+        {modelMissing
+          ? "Standard run: regex + spaCy PII. The optional quality model is not installed on this server (pip install -r requirements-ml.txt), so labels stay off."
+          : !modelEnabled
           ? "Standard run: regex + spaCy PII, no quality model. Turn on labels to choose a model device."
           : gpuUnavailable
             ? "No CUDA GPU is available to this server. Auto will use the CPU."
