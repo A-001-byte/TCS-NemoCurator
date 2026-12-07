@@ -148,6 +148,7 @@ def test_refresh_route_passes_settings_and_rejects_bad_values(monkeypatch):
             return {"state": "running"}
 
     monkeypatch.setattr(server, "REFRESH_JOB", SpyJob())
+    monkeypatch.setattr(server, "quality_model_available", lambda: True)  # this test is about the settings
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
